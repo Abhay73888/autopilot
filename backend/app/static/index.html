@@ -9,6 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="/static/js/copilot_3d.js"></script>
+  <script src="/static/js/opencode_arena.js" defer></script>
   <style>
     :root {
       --bg-base: #080A0F;
@@ -1612,6 +1613,36 @@
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.7; transform: scale(0.97); }
     }
+
+    /* OpenCode Arena Workstation */
+    .opencode-arena-shell {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 18px;
+      height: calc(100vh - 205px);
+      min-height: 540px;
+    }
+    .opencode-arena-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 0;
+    }
+    .opencode-panel-card {
+      background: rgba(14, 18, 27, 0.88);
+      border: 1px solid var(--surface-border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    @media (max-width: 1024px) {
+      .opencode-arena-shell {
+        grid-template-columns: 1fr;
+        height: auto;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1652,6 +1683,11 @@
             <span class="nav-icon">🤖</span>
             <span>3D AI Copilot</span>
             <span class="nav-badge" style="background: linear-gradient(135deg, #06B6D4, #8B5CF6); color: #fff; font-weight: 700;">3D AI</span>
+          </a>
+          <a class="nav-item" onclick="switchNav('opencode-arena')">
+            <span class="nav-icon">⚔️</span>
+            <span>OpenCode Arena</span>
+            <span class="nav-badge" id="sidebarOpencodeBadge">ARENA</span>
           </a>
 
           <div class="nav-group-label">Content</div>
@@ -2502,6 +2538,24 @@
             </div>
             <button class="btn btn-secondary" onclick="showToast('Configure Discord webhook in Settings')">Configure</button>
           </div>
+
+          <!-- OpenCode Arena Card -->
+          <div class="integration-card">
+            <div>
+              <div class="integration-top">
+                <div class="integration-icon" style="background: rgba(6, 182, 212, 0.15); color: #06B6D4;">⚔️</div>
+                <div class="integration-details">
+                  <h3>OpenCode Arena</h3>
+                  <p>Live coding agent sessions, streaming model routing, and remote/local OpenCode control.</p>
+                </div>
+              </div>
+              <div style="margin: 16px 0;">
+                <span class="badge badge-purple" id="integOpencodeBadge">Checking...</span>
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 6px;" id="integOpencodeMeta">Connecting to OpenCode backend bridge...</div>
+              </div>
+            </div>
+            <button class="btn btn-primary" onclick="switchNav('opencode-arena')">Open Arena Console</button>
+          </div>
         </div>
       </section>
 
@@ -2977,6 +3031,112 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- VIEW: OPENCODE ARENA CONTROL CENTER -->
+      <section class="view-panel" id="view-opencode-arena">
+        <div class="card-header" style="margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <h2 style="font-family: var(--font-display); font-size: 22px;">⚔️ OpenCode Arena</h2>
+              <span class="badge badge-purple" id="ocConnectionPill">Checking Connection...</span>
+              <span id="ocExecStatusPill" style="padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; font-family: var(--font-mono); border: 1px solid rgba(148,163,184,0.3); color: #94A3B8;">IDLE</span>
+            </div>
+            <p id="ocServerMetaText" style="color: var(--text-muted); font-size: 12.5px; margin-top: 4px;">
+              Connecting to configured OpenCode Arena instance...
+            </p>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <select id="opencodeModelSelect" class="form-select" style="width: 270px; font-size: 12px; padding: 7px 10px;" title="Select OpenCode / Arena Model">
+              <option value="arena/coding-router-preview">Arena Coding Router (arena/coding-router-preview)</option>
+            </select>
+            <select id="opencodeAgentSelect" class="form-select" style="width: 140px; font-size: 12px; padding: 7px 10px;" title="Select Agent Mode">
+              <option value="build">build (primary)</option>
+            </select>
+            <button class="btn btn-secondary" style="padding: 7px 12px; font-size: 12px;" onclick="initOpenCodeArena()">
+              🔄 Refresh
+            </button>
+          </div>
+        </div>
+
+        <div id="ocConnectionAlert" style="display: none; padding: 10px 14px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: var(--radius-sm); color: #FCD34D; font-size: 12.5px; margin-bottom: 14px;"></div>
+
+        <div class="opencode-arena-shell">
+          <!-- Left: Session History & Error Logs -->
+          <div class="opencode-arena-sidebar">
+            <!-- Session History Card -->
+            <div class="opencode-panel-card" style="flex: 1.25;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <span style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent-cyan);">
+                  💬 Session History
+                </span>
+                <button class="btn btn-secondary" style="padding: 3px 8px; font-size: 11px;" onclick="loadOpenCodeSessions(false)">↻</button>
+              </div>
+              <div style="display: flex; gap: 6px; margin-bottom: 10px;">
+                <input type="text" id="ocNewSessionTitle" class="form-input" style="flex: 1; padding: 6px 10px; font-size: 12px;" placeholder="New session title...">
+                <button class="btn btn-primary" style="padding: 6px 10px; font-size: 12px; white-space: nowrap;" onclick="createOpenCodeSession()">+ New</button>
+              </div>
+              <div id="opencodeSessionsList" style="flex: 1; overflow-y: auto; padding-right: 2px;">
+                <div style="padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px;">Loading OpenCode sessions...</div>
+              </div>
+            </div>
+
+            <!-- Error Logs Card -->
+            <div class="opencode-panel-card" style="flex: 0.75;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #FDA4AF;">
+                  🚨 Execution & Error Logs
+                </span>
+                <div style="display: flex; gap: 4px;">
+                  <button class="btn btn-secondary" style="padding: 2px 7px; font-size: 10.5px;" onclick="loadOpenCodeLogs()">↻</button>
+                  <button class="btn btn-secondary" style="padding: 2px 7px; font-size: 10.5px;" onclick="clearOpenCodeLogs()">Clear</button>
+                </div>
+              </div>
+              <div id="opencodeErrorLogsList" style="flex: 1; overflow-y: auto; background: rgba(0,0,0,0.25); border-radius: var(--radius-sm); border: 1px solid var(--surface-border);">
+                <div style="padding: 12px; text-align: center; color: var(--text-subtle); font-size: 11.5px;">No OpenCode error events logged.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Live Streaming Agent Chat -->
+          <div class="copilot-chat-card" style="min-height: 540px;">
+            <div class="copilot-chat-top">
+              <div style="overflow: hidden;">
+                <div id="ocActiveSessionTitle" style="font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                  Select or Start an OpenCode Session
+                </div>
+                <div id="ocActiveSessionSub" style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                  Real-time prompt streaming over AUTOPILOT secure backend proxy
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <button class="btn btn-danger" id="btnOpencodeStop" onclick="stopOpenCodeExecution()" disabled style="padding: 6px 12px; font-size: 12px; opacity: 0.45;">
+                  ⏹ Stop Execution
+                </button>
+              </div>
+            </div>
+
+            <div class="copilot-feed" id="opencodeChatFeed">
+              <div class="copilot-msg bot">
+                <div class="copilot-avatar">⚔️</div>
+                <div class="copilot-bubble">
+                  <strong>OpenCode Arena Control Center</strong><br><br>
+                  Click an existing session on the left or create a new one, select a model above, and submit your coding/agent prompt below.
+                </div>
+              </div>
+            </div>
+
+            <div class="copilot-input-bar" style="align-items: flex-end;">
+              <textarea id="opencodePromptInput" class="form-input" rows="2" style="flex: 1; resize: vertical; min-height: 44px; max-height: 150px;"
+                placeholder="Ask OpenCode Arena (Ctrl+Enter or Enter to stream response)..."
+                onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); sendOpenCodePrompt(); }"></textarea>
+              <button class="btn btn-primary" id="btnOpencodeSend" onclick="sendOpenCodePrompt()" style="padding: 10px 18px; white-space: nowrap;">
+                <span>⚡</span> Stream
+              </button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -3816,11 +3976,12 @@
       if (panelId === 'activity') loadUserActivity();
       if (panelId === 'library') loadVideos();
       if (panelId === 'series' || panelId === 'studio-series') loadSeries();
-      if (panelId === 'integrations') checkYouTubeStatus();
+      if (panelId === 'integrations') { checkYouTubeStatus(); if (typeof refreshOpenCodeStatus === 'function') refreshOpenCodeStatus(true); }
       if (panelId === 'admin') { loadAdminOverview(); loadAiModelConfig(); }
       if (panelId === 'editor') loadEditorVideos();
       if (panelId === 'studio-topic') loadStudioSeries();
       if (panelId === 'studio-agent') initOrResumeCopilot();
+      if (panelId === 'opencode-arena' && typeof initOpenCodeArena === 'function') initOpenCodeArena();
       if (panelId === 'vault') loadMasterVault();
       if (panelId === 'settings') updateUserUI();
       if (panelId === 'dashboard') {
@@ -6675,10 +6836,13 @@
         setTimeout(openOnboardingModal, 800);
       }
 
-      // Pre-warm 3D Copilot
+      // Pre-warm 3D Copilot & OpenCode Arena badge status
       setTimeout(() => {
         if (typeof initOrResumeCopilot === 'function') {
           initOrResumeCopilot();
+        }
+        if (typeof refreshOpenCodeStatus === 'function') {
+          refreshOpenCodeStatus(true);
         }
       }, 600);
     });

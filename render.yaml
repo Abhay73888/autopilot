@@ -20,3 +20,13 @@ services:
         sync: false
       - key: MAKE_WEBHOOK_SECRET
         generateValue: true
+      - key: OPENCODE_BASE_URL
+        sync: false
+      - key: OPENCODE_SERVER_USERNAME
+        sync: false
+      - key: OPENCODE_SERVER_PASSWORD
+        sync: false
+      - key: OPENCODE_BEARER_TOKEN
+        sync: false
+      - key: ARENA_API_KEY
+        sync: false

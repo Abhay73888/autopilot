@@ -33,6 +33,7 @@ from .api.v1.series import router as series_router
 from .api.v1.videos import router as videos_router
 from .api.v1.editor import router as editor_router
 from .api.v1.manga import router as manga_router
+from .api.v1.opencode import router as opencode_router
 from .api.v1.workspaces import router as workspaces_router
 from .core.config import settings
 from .core.exceptions import AppException
@@ -277,6 +278,7 @@ app.include_router(billing_router, prefix=v1_prefix)
 app.include_router(admin_router, prefix=v1_prefix)
 app.include_router(control_router, prefix=v1_prefix)
 app.include_router(me_router, prefix=v1_prefix)
+app.include_router(opencode_router, prefix=v1_prefix)
 
 
 # Observability & Metrics Endpoint

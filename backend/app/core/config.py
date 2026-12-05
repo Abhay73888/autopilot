@@ -74,6 +74,16 @@ class Settings(BaseSettings):
     meta_graph_base_url: str = Field(default="https://graph.facebook.com", alias="META_GRAPH_BASE_URL")
     meta_oauth_dialog_url: str = Field(default="https://www.facebook.com", alias="META_OAUTH_DIALOG_URL")
 
+    # OpenCode Arena Integration
+    opencode_base_url: Optional[str] = Field(default=None, alias="OPENCODE_BASE_URL")
+    opencode_username: str = Field(default="opencode", alias="OPENCODE_SERVER_USERNAME")
+    opencode_password: Optional[str] = Field(default=None, alias="OPENCODE_SERVER_PASSWORD")
+    opencode_bearer_token: Optional[str] = Field(default=None, alias="OPENCODE_BEARER_TOKEN")
+    opencode_workspace_dir: Optional[str] = Field(default=None, alias="OPENCODE_WORKSPACE_DIR")
+    opencode_timeout_sec: float = Field(default=120.0, alias="OPENCODE_TIMEOUT_SEC")
+    arena_api_key: Optional[str] = Field(default=None, alias="ARENA_API_KEY")
+    arena_base_url: str = Field(default="https://api.arena.ai/v1", alias="ARENA_BASE_URL")
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

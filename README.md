@@ -15,7 +15,7 @@
 [![Long-Form Ready](https://img.shields.io/badge/Long--Form%20Video-10%20to%2060%20Min-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](#-long-form-mode-10-to-60-minutes)
 [![FFmpeg 60fps](https://img.shields.io/badge/FFmpeg-60fps%20Compositor-22C55E?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 [![Autonomous Swarm](https://img.shields.io/badge/Autonomous%20Swarm-12%20Agents-A855F7?style=for-the-badge&logo=openai&logoColor=white)](#-12-agent-autonomous-swarm-architecture)
-[![Test Suite](https://img.shields.io/badge/Tests-471%20Passing%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](#-testing--quality-assurance)
+[![Test Suite](https://img.shields.io/badge/Tests-476%20Passing%20(100%25)-10B981?style=for-the-badge&logo=pytest&logoColor=white)](#-testing--quality-assurance)
 [![Health Score](https://img.shields.io/badge/Health%20Score-99%2F100-success?style=for-the-badge&logo=checkmarx&logoColor=white)](#-god-mode-autonomous-audit--release-v260)
 [![Cost](https://img.shields.io/badge/Operating%20Cost-%E2%82%B90%20%2F%20mo%20(Zero--Key%20Safe)-10B981?style=for-the-badge&logo=googlepay&logoColor=white)](#-multimodal-ai--provider-failover-matrix)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
@@ -1814,10 +1814,14 @@ A comprehensive pre-flight audit and regression test sweep confirms AUTOPILOT is
   - **Live DB Health Check (`REL-01`)**: `/health/ready` executes live `SELECT 1 as alive` probe, returning HTTP 503 on failure.
   - **CI Gate Enforcement (`REL-02`)**: Removed `continue-on-error: true` from GitHub Actions workflow.
   - **Vercel Reverse Proxy Routing (`DEP-01`)**: Created `vercel.json` routing static SPA files and reverse-proxying API calls to Render.
-* **Test Suite Verification (471 Total Tests)**:
+* **OpenCode Arena Integration (`backend/app/services/opencode_service.py`, `/api/v1/opencode/*`)**:
+  - **Live OpenCode Server Bridge**: Secure backend proxy connecting AUTOPILOT Studio OS to OpenCode (`v1.19.6`) via `OPENCODE_BASE_URL`, Basic/Bearer server auth, and loopback proxy bypass.
+  - **Dashboard Control Center (`#view-opencode-arena`, `opencode_arena.js`)**: Real-time SSE streaming chat, dynamic model/agent selection (`arena/coding-router-preview` & connected OpenCode models), session history browser, task execution status, sanitized error logs panel, and Stop Execution (`abort`) controls.
+  - **Production Ready (Render)**: Environment-driven configuration (`render.yaml`, `.env.example`) with zero hardcoded localhost dependency in production and strict credential isolation on backend.
+* **Test Suite Verification (476 Total Tests)**:
   - `test_all.py`: **371 / 371 Passed (100% Green)**.
   - `python -m unittest discover tests`: **39 / 39 Passed (100% Green)**.
-  - `python -m unittest discover backend/tests`: **61 / 61 Passed (100% Green)**.
+  - `python -m unittest discover backend/tests`: **66 / 66 Passed (100% Green)**.
 
 ---
 

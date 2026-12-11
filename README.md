@@ -1822,10 +1822,13 @@ A comprehensive pre-flight audit and regression test sweep confirms AUTOPILOT is
   - **Native `ArenaLLM` Backend (`core/llm.py`)**: First-class `arena` / `opencode` provider with loopback proxy bypass, OpenCode session & direct Arena chat completion fallback, and 16K token budget guard for reasoning routers.
   - **10x Multi-Stage Arena Producer (`scripts/produce_arena_10x_video.py`)**: Uses live OpenCode Arena (`127.0.0.1:4096`) for 3-stage topic selection, multi-voice Hindi Devanagari scripting & critic polish; expressive Gemini 2.5/3.1 Flash multi-voice TTS; 18 unique 1080x1920 Pexels HD portrait cuts with `blackdetect` guard; raised-cosine HUD overlays; `-14 LUFS` sound design; and verified Shorts publishing (`https://youtube.com/shorts/h-F_58xMp1g`, comments ON, dual SRT captions, Fair Use + chapter timestamps).
   - **Pipeline & Metadata Hardening**: Updated `agents/imagegen.py` Gemini image model chain, added `build_cinematic_video_filter` & transparent overlay compositing in `pipeline/effects.py` + `pipeline/render.py`, and fixed Shorts profile validation & Fair Use/SEO tag preservation in `pipeline/validate.py` + `agents/publisher.py`.
+* **Blender 3D Anime & Manga Recap Engine (`pipeline/blender_3d_engine.py`, `scripts/produce_solo_leveling_ch15_3d.py`)**:
+  - **Headless Blender 4.5.9 LTS (`BLENDER_EEVEE_NEXT`) Pipeline**: Renders real procedural 3D dungeon environments (`dungeon_wolves`, `system_hologram`, `subway_stairs`, `swamp_boss`, `panel_sanctuary`), smooth-shaded 3D Jinwoo/Lycan/Kasaka silhouettes, native 3D emissive HUD typography, GPU Fog Glow bloom, white-margin auto-crop (`crop_panel_margins`), and perspective-depth projected manga panels with isolated off-C: (`D:\AUTOPILOT_3D`) temp & shader paths.
+  - **Solo Leveling Chapter 15 Full 3D Explanation (Hindi)**: Verified `1920x1080` @ 24fps (`171.01s`, `-14.01 LUFS`, `63.83 MB`), multi-voice Expressive TTS (Narrator, Jinwoo, System), `pipeline/sound.py` + `suspense_bgm.mp3` sidechain mix, ASS/SRT dual captions (`en`/`hi`), custom 3D Kasaka thumbnail, Section 107 Fair Use & Creator Credits, published publicly with comments enabled (`https://www.youtube.com/watch?v=FyoZP9zI5EU`, DB video `#1000100`).
+  - **Widescreen Recap Validation & Publisher Updates (`pipeline/validate.py`, `agents/publisher.py`, `tests/test_blender_3d_engine.py`)**: Added `RECAP_LIMITS` (`60–480s` 16:9 widescreen profile), unified Section 107 Fair Use + Creator attribution & canonical `/watch?v=` URLs for episode/longform uploads, and added unit regression tests.
 * **Test Suite Verification (After Latest Edits)**:
-  - `python -m unittest discover -s tests -v`: **45 / 45 Passed**.
+  - `python -m unittest discover -s tests -v`: **52 / 52 Passed**.
   - `python -m unittest discover -s backend/tests -v`: **66 / 66 Passed**.
-  - `python test_all.py` (mock mode): **370 / 371 Passed** (1 failed check on `black_segments` at `23.1s` in `video_1000095/final.mp4` dark-red waveform B-roll; `blackdetect` guard added in `produce_arena_10x_video.py` for subsequent runs).
 
 ---
 

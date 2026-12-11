@@ -84,6 +84,20 @@ LONGFORM_LIMITS = {
     "max_silence_gap_sec": 2.0,
 }
 
+RECAP_LIMITS = {
+    "profile_name": "recap",
+    "min_sec": 60,              # min 1 minute widescreen recap / 3D episode
+    "max_sec": 480,             # up to 8 minutes (above 480s -> longform)
+    "size_warn_mb": 512,
+    "size_max_mb": 8192,
+    "fps_min": 23,
+    "fps_max": 60,
+    "lufs_target": -14.0,
+    "lufs_tolerance": 1.5,
+    "true_peak_max": -0.5,
+    "max_silence_gap_sec": 2.0,
+}
+
 
 def get_validation_limits(profile: str | dict | None = None) -> dict:
     """Return profile-driven validation limits dictionary."""
@@ -98,6 +112,10 @@ def get_validation_limits(profile: str | dict | None = None) -> dict:
     if prof_name == "longform":
         m = dict(LIMITS)
         m.update(LONGFORM_LIMITS)
+        return m
+    elif prof_name in ("recap", "midform", "episode"):
+        m = dict(LIMITS)
+        m.update(RECAP_LIMITS)
         return m
     else:
         m = dict(LIMITS)
@@ -218,10 +236,12 @@ def validate(video_path: str | Path, *, manifest: dict | None = None,
         if not prof_name and (manifest.get("script") or {}).get("chapters"):
             prof_name = "longform"
 
-    # Auto-detect longform if duration >= 480s or 16:9 horizontal with dur >= 180s
+    # Auto-detect recap (60-479s 16:9 widescreen) vs longform (>= 480s)
     if not prof_name or prof_name == "shorts":
-        if dur >= 480 or (w > h and dur >= 180):
+        if dur >= 480:
             prof_name = "longform"
+        elif w > h and dur >= 60:
+            prof_name = "recap"
         else:
             prof_name = prof_name or CONFIG.get("active_profile", "shorts")
 
@@ -255,7 +275,7 @@ def validate(video_path: str | Path, *, manifest: dict | None = None,
 # ---------------------------------------------------------------------
 def _check_video_stream(rep: Report, v: dict, limits: dict | None = None):
     limits = limits or LIMITS
-    is_longform = limits.get("profile_name") == "longform"
+    is_widescreen = limits.get("profile_name") in ("longform", "recap")
 
     codec = v.get("codec_name", "?")
     rep.facts["vcodec"] = codec
@@ -268,12 +288,12 @@ def _check_video_stream(rep: Report, v: dict, limits: dict | None = None):
     w, h = v.get("width", 0), v.get("height", 0)
     rep.facts["resolution"] = f"{w}x{h}"
 
-    if is_longform:
+    if is_widescreen:
         if w == 0 or h == 0:
             rep.add("FATAL", "RESOLUTION", "Video resolution 0 hai")
         elif h > w:
             rep.add("FATAL", "RESOLUTION",
-                    f"Resolution {w}x{h} vertical hai. Longform video 16:9 horizontal hona chahiye.",
+                    f"Resolution {w}x{h} vertical hai. Longform/Recap video 16:9 horizontal hona chahiye.",
                     "render_spec mein resolution: 1920x1080 rakho")
         elif (w, h) != (1920, 1080) and (w, h) != (1280, 720):
             rep.add("WARN", "RESOLUTION", f"Resolution {w}x{h} hai, 1920x1080 ya 1280x720 recommended hai")
@@ -338,7 +358,8 @@ def _check_audio_stream(rep: Report, a: dict | None, v_dur: float = 0, limits: d
 
 def _check_duration(rep: Report, info: dict, v: dict, limits: dict | None = None):
     limits = limits or LIMITS
-    is_longform = limits.get("profile_name") == "longform"
+    prof = limits.get("profile_name")
+    is_widescreen = prof in ("longform", "recap")
 
     dur = float(info.get("format", {}).get("duration", 0) or v.get("duration", 0) or 0)
     if not dur:
@@ -346,15 +367,15 @@ def _check_duration(rep: Report, info: dict, v: dict, limits: dict | None = None
         return
     rep.facts["duration_sec"] = round(dur, 2)
 
-    if is_longform:
-        min_sec = limits.get("min_sec", 480)
+    if is_widescreen:
+        min_sec = limits.get("min_sec", 480 if prof == "longform" else 60)
         max_sec = limits.get("max_sec", 3600)
         if dur < min_sec:
             rep.add("FATAL", "TOO_SHORT",
-                    f"Sirf {dur:.1f}s — longform video kam se kam {min_sec}s (8 min) hona chahiye.")
+                    f"Sirf {dur:.1f}s — {prof} video kam se kam {min_sec}s hona chahiye.")
         elif dur > max_sec:
             rep.add("FATAL", "TOO_LONG",
-                    f"{dur:.1f}s — maximum supported longform duration {max_sec}s (60 min) hai.")
+                    f"{dur:.1f}s — maximum supported {prof} duration {max_sec}s hai.")
     else:
         if dur > limits["ig_max_sec"]:
             rep.add("FATAL", "IG_TOO_LONG",
@@ -383,7 +404,7 @@ def _check_duration(rep: Report, info: dict, v: dict, limits: dict | None = None
 
 def _check_size(rep: Report, size_mb: float, limits: dict | None = None):
     limits = limits or LIMITS
-    is_longform = limits.get("profile_name") == "longform"
+    is_longform = limits.get("profile_name") in ("longform", "recap")
 
     if is_longform:
         size_warn = limits.get("size_warn_mb", 1024)
@@ -544,7 +565,7 @@ def _check_content(rep: Report, m: dict, dur: float = 0, limits: dict | None = N
     s = m.get("script", {})
     words = m.get("words", [])
     limits = limits or LIMITS
-    is_longform = limits.get("profile_name") == "longform"
+    is_longform = limits.get("profile_name") in ("longform", "recap")
 
     if not words:
         rep.add("WARN", "NO_SUBTITLES",

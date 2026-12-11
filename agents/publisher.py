@@ -182,7 +182,14 @@ class YouTubePublisher:
                 pass
             raise
 
-        url = f"https://youtube.com/shorts/{yt_id}"
+        is_long = False
+        try:
+            _script = json.loads(row.get("script_json") or "{}")
+            _prof = _script.get("profile") or row.get("profile") or CONFIG.get("active_profile", "shorts")
+            is_long = (_prof in ("longform", "recap", "midform", "episode")) or (_prof != "shorts" and bool(_script.get("chapters")))
+        except Exception:
+            pass
+        url = f"https://www.youtube.com/watch?v={yt_id}" if is_long else f"https://youtube.com/shorts/{yt_id}"
         self.db.update_video(video_id, yt_video_id=yt_id, status="published",
                              published_ts=_now_iso(), scheduled_ts=publish_at)
         self.db.log_event("published", "publisher", video_id,
@@ -373,7 +380,7 @@ class YouTubePublisher:
         script = json.loads(row.get("script_json") or "{}")
         tags = json.loads(row.get("hashtags") or "[]")
         profile = script.get("profile") or row.get("profile") or CONFIG.get("active_profile", "shorts")
-        is_longform = (profile == "longform") or (profile != "shorts" and bool(script.get("chapters")))
+        is_longform = (profile in ("longform", "recap", "midform", "episode")) or (profile != "shorts" and bool(script.get("chapters")))
 
         title = (row["title"] or row["topic"] or "Untitled")[:95]
 
@@ -385,6 +392,7 @@ class YouTubePublisher:
             from agents.metadata import format_chapters
             chapters = script.get("chapters", [])
             chapter_text = format_chapters(chapters)
+            attribution = script.get("attribution") or "Transformative Hindi explanation & 3D animation breakdown (AUTOPILOT Studio)."
 
             desc_parts = [
                 script.get("caption") or row["caption"] or f"{title} — poori kahani is video mein.",
@@ -400,7 +408,7 @@ class YouTubePublisher:
                 "",
                 hashtags,
                 "",
-                "⚠️ Ye video AI se banaya gaya hai (illustration + narration).",
+                f"⚠️ FAIR USE & AI DISCLOSURE (Section 107 of Copyright Act): Transformative commentary, analysis, and parody/critique under Fair Use. {attribution}",
             ]
             description = "\n".join(p for p in desc_parts if p is not None)[:4900]
         else:

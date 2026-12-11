@@ -166,31 +166,40 @@ class ImageGen:
         key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not key:
             raise RuntimeError("GEMINI_API_KEY nahi hai")
-        model = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-2.0-flash-preview-image-generation")
-        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{model}:generateContent?key={key}")
+        preferred = os.environ.get("GEMINI_IMAGE_MODEL", "").strip()
+        models = [m for m in [preferred, "gemini-2.5-flash-image", "gemini-3.1-flash-image-preview"] if m]
         body = {"contents": [{"parts": [{"text": prompt[:1800]}]}],
                 "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
 
-        def _fetch():
-            req = urllib.request.Request(url, data=json.dumps(body).encode(),
-                                         headers={"Content-Type": "application/json"})
-            try:
-                with urllib.request.urlopen(req, timeout=90) as r:
-                    data = json.loads(r.read())
-            except urllib.error.HTTPError as e:
-                if e.code == 429:
-                    time.sleep(15)  # wait longer for rate limit
-                    raise RuntimeError(f"Gemini rate limited (429)") from e
-                raise
-            for cand in data.get("candidates", []):
-                for part in cand.get("content", {}).get("parts", []):
-                    if "inlineData" in part:
-                        path.write_bytes(base64.b64decode(part["inlineData"]["data"]))
-                        return
-            raise RuntimeError("response mein koi image nahi mili")
+        last_err: Exception | None = None
+        for model in models:
+            url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+                   f"{model}:generateContent?key={key}")
 
-        retry(_fetch, tries=3, base_delay=10.0, log=log, what=f"gemini image {path.name}")
+            def _fetch():
+                req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=90) as r:
+                        data = json.loads(r.read())
+                except urllib.error.HTTPError as e:
+                    if e.code == 429:
+                        time.sleep(10)
+                        raise RuntimeError("Gemini rate limited (429)") from e
+                    raise
+                for cand in data.get("candidates", []):
+                    for part in cand.get("content", {}).get("parts", []):
+                        if "inlineData" in part:
+                            path.write_bytes(base64.b64decode(part["inlineData"]["data"]))
+                            return
+                raise RuntimeError("response mein koi image nahi mili")
+
+            try:
+                retry(_fetch, tries=2, base_delay=6.0, log=log, what=f"gemini image {model} {path.name}")
+                return
+            except Exception as err:
+                last_err = err
+        raise RuntimeError(f"Gemini image generation fail: {last_err}")
 
     # ---------------- provider 3: pollinations v2 (backup URL) ----------------
     def _p_pollinations_v2(self, prompt: str, path: Path, seed: int):

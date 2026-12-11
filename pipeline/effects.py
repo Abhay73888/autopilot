@@ -87,6 +87,53 @@ def build_breathing_character_filter(w: int, h: int, intensity: float = 0.004) -
     )
 
 
+def _append_visual_post_effects(
+    chain: list[str], applied: dict[str, Any], w: int, h: int, *,
+    emotion: str = "neutral", role: str = "body", is_first: bool = False,
+    cfg: dict | None = None,
+) -> None:
+    """Append shared cinematic post-processing filters (shake, flash, grade, vignette, grain)."""
+    cfg = cfg if cfg is not None else CONFIG.get("effects", {}).get("visual", {})
+    if cfg.get("camera_shake", True) and (emotion in ("panicked", "terrified") or role == "reveal"):
+        chain.append(build_camera_shake_filter(w, h, intensity=10))
+        applied["camera_shake"] = True
+
+    if cfg.get("flash_cut", True) and (role == "reveal" or is_first):
+        chain.append(build_white_flash_filter(0.066))
+        applied["white_flash"] = "2-frame (0.066s)"
+
+    if cfg.get("color_grade", True):
+        chain.append(build_color_grade_filter())
+        applied["color_grade"] = "teal_orange"
+
+    if cfg.get("vignette_pulse", True):
+        chain.append(build_vignette_pulse_filter(pulse=True, freq=1.1))
+        applied["vignette_pulse"] = "1.1Hz"
+
+    if cfg.get("film_grain", True):
+        chain.append(build_film_grain_filter(intensity=7))
+        applied["film_grain"] = "7% 35mm"
+
+    chain.append("format=yuv420p")
+
+
+def build_cinematic_video_filter(
+    w: int, h: int, fps: int, *, emotion: str = "neutral",
+    role: str = "body", is_first: bool = False, effects_cfg: dict | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Build cinematic post-processing filter chain for moving stock/B-roll video clips."""
+    cfg = effects_cfg if effects_cfg is not None else CONFIG.get("effects", {}).get("visual", {})
+    applied: dict[str, Any] = {}
+    chain = [
+        f"scale={w}:{h}:force_original_aspect_ratio=increase",
+        f"crop={w}:{h}",
+        f"fps={fps}",
+        "setsar=1",
+    ]
+    _append_visual_post_effects(chain, applied, w, h, emotion=emotion, role=role, is_first=is_first, cfg=cfg)
+    return ",".join(chain), applied
+
+
 def build_cinematic_scene_filter(motion: str, dur: float, w: int, h: int, fps: int,
                                  *, emotion: str = "neutral", role: str = "body",
                                  parallax: bool = False, is_first: bool = False,
@@ -96,22 +143,13 @@ def build_cinematic_scene_filter(motion: str, dur: float, w: int, h: int, fps: i
     Returns:
       (filter_chain, applied_effects_dict)
     """
-    from pipeline.render import ken_burns, _even
+    from pipeline.render import ken_burns
 
-    cfg = effects_cfg or CONFIG.get("effects", {}).get("visual", {})
-    do_grade = cfg.get("color_grade", True)
-    do_grain = cfg.get("film_grain", True)
-    do_vignette = cfg.get("vignette_pulse", True)
-    do_shake = cfg.get("camera_shake", True)
-    do_flash = cfg.get("flash_cut", True)
-    do_breathing = cfg.get("breathing", True)
-
+    cfg = effects_cfg if effects_cfg is not None else CONFIG.get("effects", {}).get("visual", {})
     applied: dict[str, Any] = {}
     chain: list[str] = []
 
-    # Base Ken Burns motion
     base_kb = ken_burns(motion, dur, w, h, fps, parallax=parallax)
-    # Remove final format=yuv420p so we can append extra cinematic filters
     if base_kb.endswith(",format=yuv420p"):
         base_kb = base_kb[:-len(",format=yuv420p")]
     if ",vignette=PI/5" in base_kb:
@@ -119,40 +157,12 @@ def build_cinematic_scene_filter(motion: str, dur: float, w: int, h: int, fps: i
 
     chain.append(base_kb)
 
-    # 1. Subtle breathing for character shots (on non-zoom shots to prevent cascading dynamic scaler collision)
-    if do_breathing and emotion in ("whispers", "shocked", "neutral") and not parallax:
+    if cfg.get("breathing", True) and emotion in ("whispers", "shocked", "neutral") and not parallax:
         if not motion.startswith("zoom"):
             chain.append(build_breathing_character_filter(w, h, intensity=0.004))
             applied["breathing"] = True
 
-    # 2. Camera shake on high-tension moments (panicked/terrified/reveal)
-    if do_shake and (emotion in ("panicked", "terrified") or role == "reveal"):
-        chain.append(build_camera_shake_filter(w, h, intensity=10))
-        applied["camera_shake"] = True
-
-    # 3. White flash cut at reveal or after hook
-    if do_flash and (role == "reveal" or is_first):
-        chain.append(build_white_flash_filter(0.066))
-        applied["white_flash"] = "2-frame (0.066s)"
-
-    # 4. Color grade (Teal-Orange palette)
-    if do_grade:
-        chain.append(build_color_grade_filter())
-        applied["color_grade"] = "teal_orange"
-
-    # 5. Vignette pulse
-    if do_vignette:
-        chain.append(build_vignette_pulse_filter(pulse=True, freq=1.1))
-        applied["vignette_pulse"] = "1.1Hz"
-
-    # 6. 35mm Film grain
-    if do_grain:
-        chain.append(build_film_grain_filter(intensity=7))
-        applied["film_grain"] = "7% 35mm"
-
-    # Final pixel format
-    chain.append("format=yuv420p")
-
+    _append_visual_post_effects(chain, applied, w, h, emotion=emotion, role=role, is_first=is_first, cfg=cfg)
     return ",".join(chain), applied
 
 

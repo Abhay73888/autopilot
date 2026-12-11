@@ -448,6 +448,213 @@ class OllamaCloudLLM:
             raise RuntimeError(f"Ollama Cloud ne content nahi diya. Raw: {json.dumps(data)[:300]}")
 
 
+# =====================================================================
+# ARENA / OPENCODE ARENA (OpenCode server or api.arena.ai)
+# =====================================================================
+def _resolve_arena_credentials() -> tuple[str | None, str | None, str]:
+    """
+    Resolve OpenCode base URL, Arena API key, and default model from environment
+    or local OpenCode auth state without logging or exposing secrets.
+    """
+    opencode_url = (os.environ.get("OPENCODE_BASE_URL") or "").strip().rstrip("/")
+    arena_key = (os.environ.get("ARENA_API_KEY") or "").strip()
+    model = (os.environ.get("ARENA_MODEL") or os.environ.get("OPENCODE_MODEL") or "coding-router-preview").strip()
+
+    is_prod = (
+        os.environ.get("RENDER") == "true"
+        or os.environ.get("APP_ENV", "").lower() in ("production", "prod")
+        or os.environ.get("ENV", "").lower() in ("production", "prod")
+    )
+    if not is_prod and not opencode_url:
+        # Local OpenCode server fallback when running on developer workstation
+        opencode_url = "http://127.0.0.1:4096"
+
+    if not is_prod and not arena_key:
+        try:
+            auth_path = os.path.join(os.path.expanduser("~"), ".local", "share", "opencode", "auth.json")
+            if os.path.exists(auth_path):
+                with open(auth_path, encoding="utf-8") as f:
+                    auth_data = json.load(f)
+                node = auth_data.get("arena") or {}
+                arena_key = (node.get("key") or node.get("access") or "").strip()
+        except Exception:
+            pass
+
+    return opencode_url or None, arena_key or None, model
+
+
+def _urlopen_respecting_loopback(req: urllib.request.Request, url: str, timeout: int):
+    """Bypass HTTP/HTTPS proxy env vars for loopback URLs so local OpenCode stays reachable."""
+    from urllib.parse import urlparse
+    host = (urlparse(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+class ArenaLLM:
+    """
+    OpenCode Arena + Arena API client (stdlib urllib only).
+    Prefers direct Arena OpenAI-compatible endpoint when ARENA_API_KEY is available
+    for low latency, or delegates through an active OpenCode Server (/session -> /message).
+    """
+
+    name = "arena"
+
+    def __init__(self, api_key: str | None = None, model: str | None = None,
+                 opencode_url: str | None = None, base_url: str | None = None,
+                 quota: Quota | None = None):
+        resolved_oc_url, resolved_key, default_model = _resolve_arena_credentials()
+        self.api_key = (api_key if api_key is not None else resolved_key) or ""
+        self.opencode_url = (opencode_url if opencode_url is not None else resolved_oc_url)
+        self.base_url = (base_url or os.environ.get("ARENA_BASE_URL") or "https://api.arena.ai/v1").rstrip("/")
+        self.model = model or default_model
+        self.quota = quota
+
+    def _call_opencode_session(self, prompt: str, system: str | None = None,
+                               history: list[dict] | None = None,
+                               timeout: int = 90) -> str:
+        """Create/run an OpenCode session message via local or remote OpenCode server."""
+        if not self.opencode_url:
+            raise RuntimeError("OPENCODE_BASE_URL configured nahi hai")
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        password = (os.environ.get("OPENCODE_SERVER_PASSWORD") or "").strip()
+        bearer = (os.environ.get("OPENCODE_BEARER_TOKEN") or "").strip()
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        elif password:
+            import base64
+            user = (os.environ.get("OPENCODE_SERVER_USERNAME") or "opencode").strip()
+            tok = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+            headers["Authorization"] = f"Basic {tok}"
+
+        sess_url = f"{self.opencode_url}/session"
+        sess_req = urllib.request.Request(
+            sess_url,
+            data=json.dumps({"title": "AUTOPILOT LLM Prompt"}).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with _urlopen_respecting_loopback(sess_req, sess_url, timeout=15) as r:
+            sess_data = json.loads(r.read().decode("utf-8"))
+        sid = sess_data.get("id")
+        if not sid:
+            raise RuntimeError("OpenCode ne session id nahi di")
+
+        assembled = []
+        if system:
+            assembled.append(f"[SYSTEM]\n{system}")
+        if history:
+            for turn in history[-6:]:
+                role = "User" if turn.get("role") in ("user", "human") else "Assistant"
+                text = turn.get("content") or turn.get("text") or ""
+                if text:
+                    assembled.append(f"[{role}] {text}")
+        assembled.append(prompt)
+        full_prompt = "\n\n".join(assembled)
+
+        model_id = self.model.split("/", 1)[1] if self.model.startswith("arena/") else self.model
+        msg_url = f"{self.opencode_url}/session/{sid}/message"
+        msg_req = urllib.request.Request(
+            msg_url,
+            data=json.dumps({
+                "model": {"providerID": "arena", "modelID": model_id},
+                "parts": [{"type": "text", "text": full_prompt}],
+            }).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with _urlopen_respecting_loopback(msg_req, msg_url, timeout=timeout) as r:
+            payload = json.loads(r.read().decode("utf-8"))
+
+        err = ((payload.get("info") or {}).get("error"))
+        if err:
+            raise RuntimeError(f"OpenCode Arena error: {err}")
+        texts = [p.get("text", "") for p in (payload.get("parts") or []) if p.get("type") == "text"]
+        out = "\n".join(t for t in texts if t).strip()
+        if not out:
+            raise RuntimeError(f"OpenCode Arena ne empty response diya: {json.dumps(payload)[:240]}")
+        return out
+
+    def _call_direct_arena(self, prompt: str, *, temperature: float = 0.8,
+                           max_tokens: int = 16384, system: str | None = None,
+                           history: list[dict] | None = None) -> str:
+        """Direct OpenAI-compatible call to Arena API."""
+        if not self.api_key:
+            raise RuntimeError("ARENA_API_KEY configured nahi hai")
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        if history:
+            for turn in history[-8:]:
+                role = "user" if turn.get("role") in ("user", "human") else "assistant"
+                text = turn.get("content") or turn.get("text") or ""
+                if text:
+                    messages.append({"role": role, "content": text})
+        messages.append({"role": "user", "content": prompt})
+
+        model_id = self.model.split("/", 1)[1] if self.model.startswith("arena/") else self.model
+        effective_max_tokens = max(int(max_tokens or 0), 16384)
+        endpoint = f"{self.base_url}/chat/completions"
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps({
+                "model": model_id,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": effective_max_tokens,
+            }).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": "Autopilot/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:400]
+            if e.code == 429:
+                raise QuotaExceeded(f"Arena rate limit (429): {detail}") from e
+            raise RuntimeError(f"Arena HTTP error {e.code}: {detail}") from e
+        try:
+            return data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise RuntimeError(f"Arena ne content nahi diya: {json.dumps(data)[:240]}")
+
+    def generate(self, prompt: str, *, temperature: float = 0.8, max_tokens: int = 2048,
+                 system: str | None = None, history: list[dict] | None = None,
+                 use_opencode_session: bool | None = None, **_kwargs) -> str:
+        prefer_session = (
+            use_opencode_session
+            if use_opencode_session is not None
+            else os.environ.get("OPENCODE_USE_SESSION", "").lower() == "true"
+        )
+        errors = []
+        if prefer_session and self.opencode_url:
+            try:
+                return self._call_opencode_session(prompt, system=system, history=history)
+            except Exception as e:
+                errors.append(f"opencode_session: {e}")
+        if self.api_key:
+            try:
+                return self._call_direct_arena(
+                    prompt, temperature=temperature, max_tokens=max_tokens,
+                    system=system, history=history,
+                )
+            except Exception as e:
+                errors.append(f"arena_api: {e}")
+        if not prefer_session and self.opencode_url:
+            try:
+                return self._call_opencode_session(prompt, system=system, history=history)
+            except Exception as e:
+                errors.append(f"opencode_session: {e}")
+        raise RuntimeError("Arena backend fail: " + " | ".join(errors))
+
+
 def _normalize_provider(p: str) -> str:
     p = (p or "").strip().lower()
     if p in ("moonshot", "kimi", "kimi-k3"):
@@ -456,6 +663,8 @@ def _normalize_provider(p: str) -> str:
         return "gemini"
     if p in ("ollama", "ollama-cloud", "ollamacloud", "hermes"):
         return "ollama"
+    if p in ("arena", "opencode", "opencode-arena", "opencode_arena"):
+        return "arena"
     if p == "mock":
         return "mock"
     return p
@@ -498,11 +707,17 @@ class LLM:
         gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
         moonshot_key = os.environ.get("MOONSHOT_API_KEY", "").strip()
         ollama_key = os.environ.get("OLLAMA_API_KEY", "").strip()
+        opencode_url, arena_key, _ = _resolve_arena_credentials()
 
         order = self._resolve_order(agent_name)
 
         for name in order:
-            if name == "ollama":
+            if name == "arena":
+                if arena_key or opencode_url:
+                    self.backends.append(ArenaLLM(api_key=arena_key or "", opencode_url=opencode_url, quota=quota))
+                else:
+                    log.warn("ARENA_API_KEY / OPENCODE_BASE_URL nahi mili — arena backend skip ho raha hai")
+            elif name == "ollama":
                 if ollama_key:
                     self.backends.append(OllamaCloudLLM(ollama_key, quota=quota))
                 else:
@@ -524,7 +739,7 @@ class LLM:
             if not self.backends:
                 self.backends = [MockLLM()]
             log.warn("Koi valid LLM API key nahi mili — mock pe gir gaye. "
-                     ".env mein OLLAMA_API_KEY, GEMINI_API_KEY ya MOONSHOT_API_KEY daalo")
+                     ".env mein ARENA_API_KEY, OLLAMA_API_KEY, GEMINI_API_KEY ya MOONSHOT_API_KEY daalo")
         elif not any(isinstance(b, MockLLM) for b in self.backends):
             # Mock hamesha aakhri resort hona chahiye
             self.backends.append(MockLLM())
@@ -532,7 +747,9 @@ class LLM:
         self.backend = self.backends[0]
         chain_str = " -> ".join(b.name for b in self.backends)
         log.info(f"LLM [{self.agent_name or 'global'}] routing chain: {chain_str}")
-        if isinstance(self.backend, OllamaCloudLLM):
+        if isinstance(self.backend, ArenaLLM):
+            log.ok(f"OpenCode Arena connected: {self.backend.model}")
+        elif isinstance(self.backend, OllamaCloudLLM):
             log.ok(f"Ollama Cloud connected: {self.backend.model} ({self.backend.base_url})")
         elif isinstance(self.backend, GeminiLLM):
             log.ok(f"Gemini connected: {self.backend.model}")
@@ -568,7 +785,13 @@ class LLM:
         ollama_key = os.environ.get("OLLAMA_API_KEY", "").strip()
         gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
         moonshot_key = os.environ.get("MOONSHOT_API_KEY", "").strip()
+        explicit_arena = bool(
+            os.environ.get("ARENA_API_KEY", "").strip()
+            or os.environ.get("OPENCODE_BASE_URL", "").strip()
+        )
 
+        if target_pref == "arena":
+            return ["arena", "gemini", "ollama", "kimi", "mock"]
         if target_pref == "ollama":
             return ["ollama", "gemini", "kimi", "mock"]
         if target_pref == "kimi":
@@ -584,13 +807,17 @@ class LLM:
 
         # auto mode order based on available keys:
         chain = []
-        if global_primary == "ollama" and ollama_key:
+        if global_primary == "arena":
+            chain.append("arena")
+        elif global_primary == "ollama" and ollama_key:
             chain.append("ollama")
         elif global_primary == "kimi" and moonshot_key:
             chain.append("kimi")
         elif gemini_key:
             chain.append("gemini")
 
+        if explicit_arena and "arena" not in chain:
+            chain.append("arena")
         for prov, key in [("ollama", ollama_key), ("gemini", gemini_key), ("kimi", moonshot_key)]:
             if key and prov not in chain:
                 chain.append(prov)

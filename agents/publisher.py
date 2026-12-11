@@ -373,7 +373,7 @@ class YouTubePublisher:
         script = json.loads(row.get("script_json") or "{}")
         tags = json.loads(row.get("hashtags") or "[]")
         profile = script.get("profile") or row.get("profile") or CONFIG.get("active_profile", "shorts")
-        is_longform = (profile == "longform") or bool(script.get("chapters"))
+        is_longform = (profile == "longform") or (profile != "shorts" and bool(script.get("chapters")))
 
         title = (row["title"] or row["topic"] or "Untitled")[:95]
 
@@ -404,15 +404,23 @@ class YouTubePublisher:
             ]
             description = "\n".join(p for p in desc_parts if p is not None)[:4900]
         else:
+            from agents.metadata import format_chapters
             hashtags = " ".join(t if t.startswith("#") else f"#{t}" for t in tags)
+            chapters = script.get("chapters") or []
+            chapter_text = format_chapters(chapters) if chapters else ""
+            attribution = script.get("attribution") or "Original AI Script & Transformative Storytelling (AUTOPILOT Studio). Visual B-Roll via Pexels."
             desc_parts = [
                 script.get("caption") or row["caption"] or "",
                 "",
+            ]
+            if chapter_text:
+                desc_parts += ["⏱️ Chapters:", chapter_text, ""]
+            desc_parts += [
                 script.get("comment_bait", ""),
                 "",
                 f"{hashtags} #shorts",
                 "",
-                "⚠️ Ye video AI se banaya gaya hai (cartoon illustration + AI narration).",
+                f"⚠️ FAIR USE & AI DISCLOSURE (Section 107 Copyright Act): Transformative commentary & narrative analysis. {attribution}",
             ]
             description = "\n".join(p for p in desc_parts if p is not None)[:4900]
             if "#shorts" not in title.lower() and len(title) < 88:
@@ -437,11 +445,20 @@ class YouTubePublisher:
             else:
                 status["publishAt"] = publish_at
 
+        seo_pool = []
+        seen_tags = set()
+        for raw_t in ((clean_tags if is_longform else list(script.get("tags") or []) + list(tags))):
+            cleaned = str(raw_t).lstrip("#").strip()
+            low = cleaned.lower()
+            if cleaned and low not in seen_tags:
+                seen_tags.add(low)
+                seo_pool.append(cleaned)
+
         return {
             "snippet": {
                 "title": title,
                 "description": description,
-                "tags": [t.lstrip("#") for t in (clean_tags if is_longform else tags)][:30 if is_longform else 15],
+                "tags": seo_pool[:30 if is_longform else 20],
                 "categoryId": DEFAULT_CATEGORY,
                 "defaultLanguage": "hi" if str(CONFIG.get("language", "")).lower()
                                    .startswith("hi") else "en",

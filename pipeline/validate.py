@@ -210,8 +210,12 @@ def validate(video_path: str | Path, *, manifest: dict | None = None,
         prof_name = profile.get("profile_name") or profile.get("name")
 
     if not prof_name and manifest:
-        prof_name = manifest.get("profile") or manifest.get("active_profile")
-        if not prof_name and manifest.get("script", {}).get("chapters"):
+        prof_name = (
+            manifest.get("profile")
+            or manifest.get("active_profile")
+            or (manifest.get("script") or {}).get("profile")
+        )
+        if not prof_name and (manifest.get("script") or {}).get("chapters"):
             prof_name = "longform"
 
     # Auto-detect longform if duration >= 480s or 16:9 horizontal with dur >= 180s

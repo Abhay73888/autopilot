@@ -358,23 +358,57 @@ class Renderer:
         return scenes
 
     # ------------------------------------------------------------------
+    def _run_scene_ffmpeg(self, src_args: list[str], vf: str, sc: dict, out: Path,
+                          preset: str, cpu_th: str, what: str, timeout: int):
+        """Render one scene clip, compositing an optional transparent PNG HUD overlay if present."""
+        ov = sc.get("overlay_path")
+        if ov and Path(ov).exists():
+            run([
+                *src_args, "-i", str(ov),
+                "-filter_complex", f"[0:v]{vf}[base];[base][1:v]overlay=0:0:format=auto,format=yuv420p[vout]",
+                "-map", "[vout]",
+                "-c:v", "libx264", "-preset", preset, "-crf", str(self.crf),
+                "-threads", cpu_th, "-pix_fmt", "yuv420p", "-an", str(out),
+            ], what=what, timeout=timeout)
+            return
+        run([
+            *src_args, "-vf", vf,
+            "-c:v", "libx264", "-preset", preset, "-crf", str(self.crf),
+            "-threads", cpu_th, "-pix_fmt", "yuv420p", "-an", str(out),
+        ], what=what, timeout=timeout)
+
     def _render_clip(self, sc: dict, out: Path, preset: str, is_first: bool = False):
         cpu_th = str(min(8, os.cpu_count() or 4))
+        vis_cfg = (self.m.get("effects") or {}).get("visual") or (CONFIG.get("effects") or {}).get("visual") or {}
         is_video = str(sc["path"]).lower().endswith((".mp4", ".mov", ".webm", ".mkv")) or sc.get("type") == "stock"
         if is_video:
-            vf = f"scale={self.w}:{self.h}:force_original_aspect_ratio=increase,crop={self.w}:{self.h},fps={self.fps},format=yuv420p"
+            vid_src = ["-stream_loop", "-1", "-t", f"{sc['dur']:.3f}", "-r", str(self.fps), "-i", str(sc["path"])]
+            if vis_cfg:
+                from pipeline.effects import build_cinematic_video_filter
+                vf, _ = build_cinematic_video_filter(
+                    self.w, self.h, self.fps,
+                    emotion=sc.get("emotion", "neutral"),
+                    role=sc.get("role", "body"),
+                    is_first=is_first,
+                    effects_cfg=vis_cfg,
+                )
+            else:
+                vf = f"scale={self.w}:{self.h}:force_original_aspect_ratio=increase,crop={self.w}:{self.h},fps={self.fps},format=yuv420p"
             try:
-                run(["-stream_loop", "-1", "-t", f"{sc['dur']:.3f}", "-r", str(self.fps),
-                     "-i", str(sc["path"]), "-vf", vf,
-                     "-c:v", "libx264", "-preset", preset, "-crf", str(self.crf),
-                     "-threads", cpu_th,
-                     "-pix_fmt", "yuv420p", "-an", str(out)],
-                    what=f"scene {sc['n']} stock video render", timeout=90)
+                self._run_scene_ffmpeg(vid_src, vf, sc, out, preset, cpu_th, f"scene {sc['n']} stock video render", 90)
                 return
             except Exception as e:
-                log.warn(f"Stock video render failed for scene {sc['n']} ({e}). Retrying fallback image rendering...")
+                log.warn(f"Cinematic stock video render failed for scene {sc['n']} ({e}). Retrying safe scaler...")
+                try:
+                    safe_vf = f"scale={self.w}:{self.h}:force_original_aspect_ratio=increase,crop={self.w}:{self.h},fps={self.fps},format=yuv420p"
+                    run([*vid_src, "-vf", safe_vf,
+                         "-c:v", "libx264", "-preset", preset, "-crf", str(self.crf),
+                         "-threads", cpu_th, "-pix_fmt", "yuv420p", "-an", str(out)],
+                        what=f"scene {sc['n']} safe stock video render", timeout=90)
+                    return
+                except Exception as e2:
+                    log.warn(f"Stock video render failed for scene {sc['n']} ({e2}). Retrying fallback image rendering...")
 
-        vis_cfg = (self.m.get("effects") or {}).get("visual") or (CONFIG.get("effects") or {}).get("visual") or {}
         if vis_cfg:
             from pipeline.effects import build_cinematic_scene_filter
             vf, _ = build_cinematic_scene_filter(
@@ -388,18 +422,13 @@ class Renderer:
         else:
             vf = ken_burns(sc["motion"], sc["dur"], self.w, self.h, self.fps,
                            parallax=sc.get("parallax", False))
+        img_src = ["-loop", "1", "-t", f"{sc['dur']:.3f}", "-r", str(self.fps), "-i", sc["path"]]
         try:
-            run(["-loop", "1", "-t", f"{sc['dur']:.3f}", "-r", str(self.fps),
-                 "-i", sc["path"], "-vf", vf,
-                 "-c:v", "libx264", "-preset", preset, "-crf", str(self.crf),
-                 "-threads", cpu_th,
-                 "-pix_fmt", "yuv420p", "-an", str(out)],
-                what=f"scene {sc['n']} render", timeout=60)
+            self._run_scene_ffmpeg(img_src, vf, sc, out, preset, cpu_th, f"scene {sc['n']} render", 60)
         except Exception as e:
             log.warn(f"Cinematic scene {sc['n']} render failed ({e}). Falling back to ultra-safe low-memory scaler...")
             safe_vf = f"scale={self.w}:{self.h}:force_original_aspect_ratio=increase,crop={self.w}:{self.h},fps={self.fps},format=yuv420p"
-            run(["-loop", "1", "-t", f"{sc['dur']:.3f}", "-r", str(self.fps),
-                 "-i", sc["path"], "-vf", safe_vf,
+            run([*img_src, "-vf", safe_vf,
                  "-c:v", "libx264", "-preset", preset, "-crf", str(self.crf),
                  "-threads", cpu_th,
                  "-pix_fmt", "yuv420p", "-an", str(out)],

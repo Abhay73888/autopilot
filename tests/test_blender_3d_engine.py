@@ -62,6 +62,27 @@ class TestBlender3DEngineUnit(unittest.TestCase):
             fake.write_text("stub", encoding="utf-8")
             self.assertEqual(find_blender_bin(fake), fake)
 
+    def test_crop_panel_margins_strips_uniform_gray_bands(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "raw_gray.jpg"
+            out_dir = Path(td) / "clean"
+            im = Image.new("RGB", (400, 620), (96, 96, 96))
+            for y in range(140, 480):
+                for x in range(16, 384):
+                    im.putpixel((x, y), (30, 80 + ((x + y) % 90), 160))
+            im.save(src, "JPEG")
+
+            clean = crop_panel_margins(src, out_dir)
+            with Image.open(clean) as trimmed:
+                tw, th = trimmed.size
+            self.assertLess(th, 390)
+            self.assertGreaterEqual(tw, 350)
+
+    def test_fast_render_defaults_disable_raytracing(self):
+        shot = BlenderShotSpec(shot_id="fast_check", duration_sec=3.0)
+        self.assertFalse(shot.use_raytracing)
+        self.assertEqual(shot.samples, 3)
+
     def test_manifest_payload_uses_cleaned_panels(self):
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "panel.jpg"
@@ -164,6 +185,24 @@ class TestSoloLevelingCh15ScenePlan(unittest.TestCase):
         self.assertTrue({"narrator", "jinwoo", "system"}.issubset(speakers))
         envs = {s["environment"] for s in SCENES}
         self.assertTrue({"dungeon_wolves", "system_hologram", "subway_stairs", "swamp_boss"}.issubset(envs))
+        for s in SCENES:
+            self.assertTrue(s["text_speak"].strip())
+            self.assertTrue(s["text_sub"].strip())
+            self.assertTrue(s["en_sub"].strip())
+            self.assertTrue(all(ord(ch) < 0x1F000 for ch in s["text_sub"]), f"Emoji in ASS text_sub: {s['text_sub']}")
+
+
+class TestRagnarokCh16ScenePlan(unittest.TestCase):
+    def test_ragnarok_ch16_scene_plan_integrity(self):
+        from scripts.produce_solo_leveling_ragnarok_ch16_3d import SCENES
+
+        self.assertGreaterEqual(len(SCENES), 15)
+        ids = [s["shot_id"] for s in SCENES]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate shot_id in Ch16 SCENES")
+        speakers = {s["speaker"] for s in SCENES}
+        self.assertTrue({"narrator", "suho", "demon", "system"}.issubset(speakers))
+        envs = {s["environment"] for s in SCENES}
+        self.assertTrue({"subway_rails", "demon_factory", "gold_quest"}.issubset(envs))
         for s in SCENES:
             self.assertTrue(s["text_speak"].strip())
             self.assertTrue(s["text_sub"].strip())

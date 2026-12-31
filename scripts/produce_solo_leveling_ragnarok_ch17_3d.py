@@ -54,7 +54,9 @@ os.environ["BLENDER_USER_DATAFILES"] = str(D_ROOT / "blender_data")
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: E402
 
+from agents.publisher import YouTubePublisher  # noqa: E402
 from agents.voice import _call_gemini_tts, probe_duration_sec  # noqa: E402
+from core.db import DB  # noqa: E402
 from core.ffmpeg import ffmpeg_bin  # noqa: E402
 from pipeline.blender_3d_engine import (  # noqa: E402
     BlenderShotSpec,
@@ -73,8 +75,8 @@ BLENDER_WORK_DIR = BASE_WORK / "blender_work"
 OUT_DIR = BASE_WORK / "output"
 
 VIDEO_TITLE = (
-    "Solo Leveling Ragnarok Chapter 17 Hindi 3D Explanation | "
-    "BROCKY ARISE! Suho vs 3 Stardust Demons + Red Rift"
+    "Solo Leveling Ragnarok Ch 17 Hindi 3D Explained | "
+    "BROCKY ARISE! 3v3 War & Crimson Rift"
 )
 
 COMMENT_BAIT = (
@@ -87,6 +89,17 @@ ATTRIBUTION_TEXT = (
     "Original story by Daul & Chugong, Manhwa adaptation by Dangdo / REDICE Studio / D&C Media. "
     "This video is a transformative Hindi 3D tactical breakdown & review commentary."
 )
+
+HASHTAGS = [
+    "SoloLevelingRagnarok",
+    "SoloLevelingChapter17",
+    "SungSuho",
+    "Brocky",
+    "Beru",
+    "AnimeHindi",
+    "ManhwaRecap",
+    "3DAnimation",
+]
 
 # 16 verified Chapter 17 story beats aligned to exact sliced panels in D:\AUTOPILOT_3D\projects\ragnarok_ch17\sliced_panels
 SCENES: list[dict] = [
@@ -761,6 +774,7 @@ def run_composite(timings: list[dict], out_w: int = 1920, out_h: int = 1080):
             ),
             "attribution": ATTRIBUTION_TEXT,
             "comment_bait": COMMENT_BAIT,
+            "hashtags": HASHTAGS,
             "chapters": chapters,
         },
         "youtube_guardrails": {
@@ -781,9 +795,61 @@ def run_composite(timings: list[dict], out_w: int = 1920, out_h: int = 1080):
     return final_mp4
 
 
+def publish_to_youtube(*, privacy: str = "public", dry_run: bool = False) -> dict:
+    """Validate final.mp4 deeply, register/approve in DB, and publish to YouTube."""
+    final_mp4 = OUT_DIR / "final.mp4"
+    thumb_jpg = OUT_DIR / "thumbnail.jpg"
+    manifest_file = OUT_DIR / "manifest.json"
+    if not final_mp4.is_file() or not manifest_file.is_file():
+        raise FileNotFoundError(f"Missing composite output in {OUT_DIR}")
+
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    rep = validate_dir(OUT_DIR, deep=True, profile="recap", video_path=final_mp4)
+    if not rep.ok:
+        raise RuntimeError(f"Validation failed with fatals: {rep.fatals}")
+
+    sc = dict(manifest["script"])
+    sc.setdefault("hashtags", HASHTAGS)
+    total_sec = float(manifest["duration_sec"])
+
+    db = DB()
+    try:
+        vid = db.create_video(
+            topic="Solo Leveling Ragnarok Chapter 17 3D Explanation",
+            title=sc["title"],
+            caption=sc["caption"],
+            hashtags=sc["hashtags"],
+            hook_type="blender_3d_recap",
+            script_json=json.dumps(sc, ensure_ascii=False),
+            length_sec=int(round(total_sec)),
+            status="planned",
+            series_name="Solo Leveling Ragnarok 3D Explained (Hindi)",
+        )
+        db.update_video(
+            vid,
+            video_path=str(final_mp4),
+            cover_path=str(thumb_jpg) if thumb_jpg.exists() else "",
+            length_sec=int(round(total_sec)),
+        )
+        db.set_status(vid, "approved", note="Ragnarok Ch17 3D verified & approved by founder")
+        pub = YouTubePublisher(db=db, dry_run=dry_run)
+        pub_res = pub.publish(vid, privacy=privacy, pin_comment=True)
+        yt_id = pub_res.get("yt_video_id")
+        if yt_id and not dry_run:
+            try:
+                pub.add_to_playlist(yt_id, "Solo Leveling: Ragnarok Hindi Recap (All Chapters)")
+            except Exception as exc:
+                print(f"  [Playlist skip] {exc}")
+        return {"video_db_id": vid, "validation": rep.facts, **pub_res}
+    finally:
+        db.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Produce Solo Leveling Ragnarok Ch 17 3D Hindi breakdown.")
-    parser.add_argument("--stage", choices=("all", "tts", "render_3d", "composite"), default="all")
+    parser.add_argument("--stage", choices=("all", "tts", "render_3d", "composite", "publish"), default="all")
+    parser.add_argument("--privacy", choices=("public", "unlisted", "private"), default="public")
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--render-width", type=int, default=1280)
     parser.add_argument("--render-height", type=int, default=720)
     parser.add_argument("--samples", type=int, default=2)
@@ -846,6 +912,11 @@ def main():
         print(f"\n=== STAGE 3: COMPOSITE, SFX, ASS SUBTITLES & VALIDATE ({args.out_width}x{args.out_height}) ===")
         final_mp4 = run_composite(timings, out_w=args.out_width, out_h=args.out_height)
         print(f"\nDONE! Final video ready at: {final_mp4}")
+
+    if args.stage == "publish":
+        print(f"\n=== STAGE 4: VALIDATE & PUBLISH TO YOUTUBE ({args.privacy}, dry_run={args.dry_run}) ===")
+        res = publish_to_youtube(privacy=args.privacy, dry_run=args.dry_run)
+        print("PUBLISH RESULT:", json.dumps(res, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

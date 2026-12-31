@@ -46,10 +46,10 @@ class BlenderShotSpec:
 
     shot_id: str
     duration_sec: float
-    environment: str = "dungeon_wolves"       # dungeon_wolves | system_hologram | subway_stairs | swamp_boss | panel_sanctuary | subway_rails | demon_factory | gold_quest
-    mood: str = "cyan_system"                 # crimson_danger | cyan_system | abyss_blue | emerald_title | amber_flashback | violet_boss | shadow_arise | gold_quest | blue_flame
-    camera_motion: str = "dolly_in"           # dolly_in | orbit_left | orbit_right | stairs_descend | impact_shake | low_angle_tower | hero_sweep
-    action_preset: str = "monolith_lore"      # wolf_battle | jinwoo_slash | system_hud | stairs_walk | kasaka_boss | monolith_lore | suho_arise | demon_boss | suho_duel
+    environment: str = "dungeon_wolves"       # dungeon_wolves | system_hologram | subway_stairs | swamp_boss | panel_sanctuary | subway_rails | demon_factory | gold_quest | crimson_gate
+    mood: str = "cyan_system"                 # crimson_danger | cyan_system | abyss_blue | emerald_title | amber_flashback | violet_boss | shadow_arise | gold_quest | blue_flame | beast_silver
+    camera_motion: str = "dolly_in"           # dolly_in | orbit_left | orbit_right | stairs_descend | impact_shake | low_angle_tower | hero_sweep | tactical_overhead
+    action_preset: str = "monolith_lore"      # wolf_battle | jinwoo_slash | system_hud | stairs_walk | kasaka_boss | monolith_lore | suho_arise | demon_boss | suho_duel | brocky_arise | crimson_rift
     panel_path: str | None = None
     panel_layout: str = "split_action"        # floating_cinema | panel_scroll | split_action
     hud_title: str = ""
@@ -330,6 +330,7 @@ def render_thumbnail_frame(
     environment: str = "swamp_boss",
     mood: str = "violet_boss",
     action_preset: str = "kasaka_boss",
+    suit: str = "shadow",
     work_dir: str | Path = r"D:\AUTOPILOT_3D\temp\thumb_work",
     blender_bin: str | Path | None = None,
 ) -> Path:
@@ -357,7 +358,7 @@ def render_thumbnail_frame(
         height=720,
         samples=8,
         use_raytracing=False,
-        extra={"single_frame": True},
+        extra={"single_frame": True, "suit": suit},
     )
     manifest_file = wdir / "thumb_manifest.json"
     manifest_file.write_text(
@@ -462,6 +463,12 @@ MOOD_PALETTES = {
         "key": (1.0, 0.78, 0.20),
         "rim": (0.25, 0.65, 1.0),
         "accent": (1.0, 0.82, 0.24, 1.0),
+    },
+    "beast_silver": {
+        "bg": (0.016, 0.018, 0.048, 1.0),
+        "key": (0.72, 0.85, 1.0),
+        "rim": (1.0, 0.24, 0.32),
+        "accent": (0.35, 0.82, 1.0, 1.0),
     },
 }
 
@@ -718,20 +725,28 @@ def build_environment(env_name, pal, n_frames):
                 patch.scale = (0.55, 0.45, 0.08)
                 patch.data.materials.append(moss_mat)
 
-    if env_name in ("system_hologram", "gold_quest"):
+    if env_name in ("system_hologram", "gold_quest", "crimson_gate"):
         ring_mat = make_material("ArcaneRing", pal["accent"], roughness=0.1,
                                  emission_color=pal["accent"], emission_strength=4.5)
+        ring_loc = (-1.4, 2.2, 0.08) if env_name != "crimson_gate" else (-1.8, 3.6, 2.0)
+        ring_rot = (0.0, 0.0, 0.0) if env_name != "crimson_gate" else (math.radians(90), 0.0, 0.0)
         for r_idx, rad in enumerate((3.2, 2.25)):
             bpy.ops.mesh.primitive_torus_add(
-                major_radius=rad, minor_radius=0.03,
-                location=(-1.4, 2.2, 0.08 + r_idx * 0.05),
+                major_radius=rad if env_name != "crimson_gate" else rad * 0.65,
+                minor_radius=0.03,
+                location=(ring_loc[0], ring_loc[1] + (0.0 if env_name != "crimson_gate" else r_idx * 0.15), ring_loc[2] + (r_idx * 0.05 if env_name != "crimson_gate" else 0.0)),
+                rotation=ring_rot,
             )
             ring = bpy.context.active_object
             ring.data.materials.append(ring_mat)
-            ring.rotation_euler = (0.0, 0.0, 0.0)
-            ring.keyframe_insert(data_path="rotation_euler", frame=1)
-            ring.rotation_euler = (0.0, 0.0, math.radians(120 * (1 if r_idx == 0 else -1)))
-            ring.keyframe_insert(data_path="rotation_euler", frame=n_frames)
+            if env_name != "crimson_gate":
+                ring.keyframe_insert(data_path="rotation_euler", frame=1)
+                ring.rotation_euler = (0.0, 0.0, math.radians(120 * (1 if r_idx == 0 else -1)))
+                ring.keyframe_insert(data_path="rotation_euler", frame=n_frames)
+            else:
+                ring.keyframe_insert(data_path="scale", frame=1)
+                ring.scale = (1.15, 1.15, 1.15)
+                ring.keyframe_insert(data_path="scale", frame=n_frames)
 
     rng = random.Random(hash(env_name) & 0xFFFFFFFF)
     ember_mat = make_material("ManaEmber", pal["accent"], emission_color=pal["accent"], emission_strength=5.2)
@@ -751,24 +766,37 @@ def build_environment(env_name, pal, n_frames):
 def build_hunter_hero(location=(-2.35, 1.15, 0.0), yaw_deg=26.0, n_frames=96, mode="idle", suit="shadow"):
     """
     Smooth articulated 3D Hunter Hero (Sung Jinwoo or Sung Suho).
-    suit='hazmat' uses yellow protective collection suit hood; 'shadow' uses dark hunter coat + billowing shadow cloak.
+    suit='hazmat': yellow collection suit; 'beast': Gray Beast Possession (white hair + crimson gauntlets);
+    'shadow': classic dark hunter coat + billowing shadow cloak.
     """
     if suit == "hazmat":
         coat_color = (0.72, 0.52, 0.10, 1.0)
         coat_emit = (0.25, 0.18, 0.02, 1.0)
         eye_color = (0.25, 0.88, 1.0, 1.0)
+        hair_col = (0.02, 0.025, 0.04, 1.0)
+    elif suit == "beast":
+        coat_color = (0.04, 0.045, 0.07, 1.0)
+        coat_emit = (0.14, 0.25, 0.65, 1.0)
+        eye_color = (0.30, 0.90, 1.0, 1.0)
+        hair_col = (0.85, 0.90, 0.98, 1.0)
     else:
         coat_color = (0.04, 0.05, 0.085, 1.0)
         coat_emit = (0.10, 0.16, 0.36, 1.0)
         eye_color = (0.45, 0.72, 1.0, 1.0)
+        hair_col = (0.02, 0.025, 0.04, 1.0)
 
     cloak_mat = make_material("HeroCoat", coat_color, roughness=0.45, metallic=0.14,
-                              emission_color=coat_emit, emission_strength=0.42)
+                              emission_color=coat_emit, emission_strength=0.45)
     pant_mat = make_material("HeroPants", (0.10, 0.12, 0.18, 1.0), roughness=0.55)
     skin_mat = make_material("HeroSkin", (0.60, 0.44, 0.36, 1.0), roughness=0.45)
     eye_mat = make_material("HeroEye", eye_color, emission_color=eye_color, emission_strength=8.5)
-    blade_mat = make_material("HeroDagger", (0.72, 0.88, 1.0, 1.0), roughness=0.10, metallic=0.95,
-                              emission_color=eye_color, emission_strength=2.4)
+    blade_mat = make_material(
+        "HeroDagger",
+        (0.85, 0.20, 0.22, 1.0) if suit == "beast" else (0.72, 0.88, 1.0, 1.0),
+        roughness=0.12, metallic=0.90,
+        emission_color=(1.0, 0.25, 0.20, 1.0) if suit == "beast" else eye_color,
+        emission_strength=2.6,
+    )
 
     root = bpy.data.objects.new("HeroRoot", None)
     bpy.context.collection.objects.link(root)
@@ -814,7 +842,9 @@ def build_hunter_hero(location=(-2.35, 1.15, 0.0), yaw_deg=26.0, n_frames=96, mo
     head.parent = root
 
     if suit != "hazmat":
-        hair_mat = make_material("HeroHair", (0.02, 0.025, 0.04, 1.0), roughness=0.45)
+        hair_mat = make_material("HeroHair", hair_col, roughness=0.40,
+                                 emission_color=(0.35, 0.50, 0.85, 1.0) if suit == "beast" else None,
+                                 emission_strength=0.35 if suit == "beast" else 0.0)
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.175, location=(0, 0.03, 1.77))
         hair = bpy.context.active_object
         smooth_obj(hair)
@@ -901,6 +931,172 @@ def build_hunter_hero(location=(-2.35, 1.15, 0.0), yaw_deg=26.0, n_frames=96, mo
         root.keyframe_insert(data_path="location", frame=n_frames)
 
     return root
+
+
+def build_shadow_brocky(location=(-1.40, 2.85, 0.0), n_frames=96):
+    """Build towering colossal Shadow Beast Brocky with glowing cyan shadow ribs & horned fangs."""
+    shad_mat = make_material("BrockyObsidian", (0.008, 0.012, 0.024, 1.0), roughness=0.30, metallic=0.45,
+        emission_color=(0.04, 0.16, 0.45, 1.0), emission_strength=0.22)
+    rib_mat = make_material("BrockyCyanGlow", (0.18, 0.90, 1.0, 1.0),
+        emission_color=(0.18, 0.90, 1.0, 1.0), emission_strength=8.5)
+    broot = bpy.data.objects.new("ShadowBrockyRoot", None)
+    bpy.context.collection.objects.link(broot)
+    broot.location = location
+    broot.rotation_euler = (0.0, 0.0, math.radians(-22))
+
+    # Massive beast hulk torso + shoulder armor
+    bpy.ops.mesh.primitive_cone_add(vertices=14, radius1=0.34, radius2=0.52, depth=1.35, location=(0, 0, 1.55))
+    torso = bpy.context.active_object
+    torso.scale = (1.15, 0.72, 1.0)
+    smooth_obj(torso)
+    torso.data.materials.append(shad_mat)
+    torso.parent = broot
+
+    for idx_r, rz in enumerate((1.28, 1.56, 1.84)):
+        r_scale = 0.88 + idx_r * 0.14
+        bpy.ops.mesh.primitive_torus_add(major_radius=0.54 * r_scale, minor_radius=0.042, location=(0, -0.05, rz))
+        rib = bpy.context.active_object
+        rib.scale = (1.22, 0.82, 1.0)
+        rib.data.materials.append(rib_mat)
+        rib.parent = broot
+
+    bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=0.34, radius2=0.11, depth=0.78, location=(0, -0.30, 2.38))
+    snout = bpy.context.active_object
+    snout.rotation_euler = (math.radians(82), 0.0, 0.0)
+    smooth_obj(snout)
+    snout.data.materials.append(shad_mat)
+    snout.parent = broot
+
+    for sx in (-1, 1):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx * 0.14, -0.54, 2.48))
+        eye = bpy.context.active_object
+        eye.scale = (0.085, 0.045, 0.032)
+        eye.data.materials.append(rib_mat)
+        eye.parent = broot
+        bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=0.11, radius2=0.01, depth=0.45, location=(sx * 0.62, 0.05, 2.26))
+        spike = bpy.context.active_object
+        spike.rotation_euler = (0.0, sx * math.radians(28), 0.0)
+        spike.data.materials.append(shad_mat)
+        spike.parent = broot
+        bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=0.15, radius2=0.22, depth=1.1, location=(sx * 0.30, 0.0, 0.55))
+        leg = bpy.context.active_object
+        smooth_obj(leg)
+        leg.data.materials.append(shad_mat)
+        leg.parent = broot
+
+    broot.keyframe_insert(data_path="location", frame=1)
+    broot.location = (location[0], location[1] - 0.35, location[2] + 0.15)
+    broot.keyframe_insert(data_path="location", frame=n_frames)
+    return broot
+
+
+def build_crimson_demoness(location=(-1.05, 2.45, 0.0), n_frames=96):
+    """Build horned silver-pink-haired Demon Noble emerging from crimson rift with a glowing red spear."""
+    armor_mat = make_material("DemonessCrimsonArmor", (0.14, 0.02, 0.04, 1.0), roughness=0.25, metallic=0.45,
+        emission_color=(0.35, 0.03, 0.08, 1.0), emission_strength=0.35)
+    hair_mat = make_material("DemonessPinkHair", (0.94, 0.72, 0.84, 1.0), roughness=0.42,
+        emission_color=(0.55, 0.25, 0.42, 1.0), emission_strength=0.25)
+    skin_mat = make_material("DemonessSkin", (0.88, 0.78, 0.78, 1.0), roughness=0.55)
+    spear_mat = make_material("CrimsonSpearGlow", (1.0, 0.14, 0.24, 1.0),
+        emission_color=(1.0, 0.14, 0.24, 1.0), emission_strength=9.5)
+
+    droot = bpy.data.objects.new("CrimsonDemonessRoot", None)
+    bpy.context.collection.objects.link(droot)
+    droot.location = location
+    droot.rotation_euler = (0.0, 0.0, math.radians(-26))
+
+    bpy.ops.mesh.primitive_cone_add(vertices=14, radius1=0.20, radius2=0.26, depth=0.72, location=(0, 0, 1.25))
+    torso = bpy.context.active_object
+    torso.scale = (1.0, 0.70, 1.0)
+    smooth_obj(torso)
+    torso.data.materials.append(armor_mat)
+    torso.parent = droot
+
+    bpy.ops.mesh.primitive_cone_add(vertices=14, radius1=0.52, radius2=0.24, depth=1.35, location=(0, 0.16, 0.85))
+    cloak = bpy.context.active_object
+    cloak.scale = (1.15, 0.36, 1.0)
+    smooth_obj(cloak)
+    cloak.data.materials.append(armor_mat)
+    cloak.parent = droot
+
+    for sx in (-1, 1):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.075, depth=0.92, location=(sx * 0.13, 0.0, 0.46))
+        leg = bpy.context.active_object
+        smooth_obj(leg)
+        leg.data.materials.append(armor_mat)
+        leg.parent = droot
+
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=10, radius=0.19, location=(0, 0, 1.82))
+    head = bpy.context.active_object
+    smooth_obj(head)
+    head.data.materials.append(skin_mat)
+    head.parent = droot
+
+    bpy.ops.mesh.primitive_cone_add(vertices=12, radius1=0.36, radius2=0.18, depth=0.85, location=(0, 0.16, 1.56))
+    hair = bpy.context.active_object
+    hair.scale = (1.05, 0.55, 1.0)
+    smooth_obj(hair)
+    hair.data.materials.append(hair_mat)
+    hair.parent = droot
+
+    for sx in (-1, 1):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx * 0.07, -0.17, 1.84))
+        eye = bpy.context.active_object
+        eye.scale = (0.048, 0.025, 0.022)
+        eye.data.materials.append(spear_mat)
+        eye.parent = droot
+        bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=0.045, radius2=0.006, depth=0.28, location=(sx * 0.15, -0.02, 2.02))
+        horn = bpy.context.active_object
+        horn.rotation_euler = (math.radians(-18), sx * math.radians(24), 0.0)
+        horn.data.materials.append(armor_mat)
+        horn.parent = droot
+
+    bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.025, depth=2.65, location=(0.40, -0.16, 1.35))
+    shaft = bpy.context.active_object
+    shaft.rotation_euler = (math.radians(-14), math.radians(-12), 0.0)
+    shaft.data.materials.append(armor_mat)
+    shaft.parent = droot
+    bpy.ops.mesh.primitive_cone_add(vertices=8, radius1=0.075, radius2=0.004, depth=0.48, location=(0.66, -0.48, 2.66))
+    tip = bpy.context.active_object
+    tip.rotation_euler = (math.radians(-14), math.radians(-12), 0.0)
+    tip.data.materials.append(spear_mat)
+    tip.parent = droot
+
+    droot.keyframe_insert(data_path="location", frame=1)
+    droot.location = (location[0] - 0.18, location[1] - 0.45, location[2] + 0.06)
+    droot.keyframe_insert(data_path="location", frame=n_frames)
+    return droot
+
+
+def build_beru_companion(location=(-3.0, 1.45, 2.15), n_frames=96):
+    """Build tiny floating chibi Shadow Ant Beru hovering above Suho's shoulder."""
+    bmat = make_material("BeruShell", (0.03, 0.04, 0.08, 1.0), roughness=0.3,
+                         emission_color=(0.12, 0.25, 0.65, 1.0), emission_strength=0.45)
+    emat = make_material("BeruGlow", (0.30, 0.92, 1.0, 1.0), emission_color=(0.30, 0.92, 1.0, 1.0), emission_strength=8.5)
+    beru = bpy.data.objects.new("ChibiBeru", None)
+    bpy.context.collection.objects.link(beru)
+    beru.location = location
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.17, location=(0, 0, 0))
+    hd = bpy.context.active_object
+    smooth_obj(hd)
+    hd.data.materials.append(bmat)
+    hd.parent = beru
+    for sx in (-1, 1):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx * 0.07, -0.15, 0.02))
+        ey = bpy.context.active_object
+        ey.scale = (0.055, 0.03, 0.045)
+        ey.data.materials.append(emat)
+        ey.parent = beru
+        bpy.ops.mesh.primitive_cone_add(vertices=6, radius1=0.02, radius2=0.005, depth=0.22, location=(sx * 0.07, 0.05, 0.20))
+        ant = bpy.context.active_object
+        ant.rotation_euler = (math.radians(-20), sx * math.radians(18), 0.0)
+        ant.data.materials.append(emat)
+        ant.parent = beru
+    beru.keyframe_insert(data_path="location", frame=1)
+    beru.location = (location[0], location[1], location[2] + 0.18)
+    beru.keyframe_insert(data_path="location", frame=max(4, n_frames // 2))
+    beru.location = location
+    beru.keyframe_insert(data_path="location", frame=n_frames)
 
 
 def build_shadow_goblins(n_frames=96):
@@ -1320,6 +1516,16 @@ def setup_animated_camera(scene, motion, layout, n_frames, extra):
         cam.keyframe_insert(data_path="location", frame=n_frames)
         target.location = (target_x, 3.2, 1.25)
         target.keyframe_insert(data_path="location", frame=n_frames)
+    elif motion == "tactical_overhead":
+        # Arena-style high-angle overhead tactical sweep clarifying fighter positions & spacing
+        cam.location = (target_x - 1.25, -4.15, 4.65)
+        cam.keyframe_insert(data_path="location", frame=1)
+        target.location = (target_x - 0.85, 2.25, 1.45)
+        target.keyframe_insert(data_path="location", frame=1)
+        cam.location = (target_x + 0.45, -4.45, 3.80)
+        cam.keyframe_insert(data_path="location", frame=n_frames)
+        target.location = (target_x - 0.45, 2.55, 1.55)
+        target.keyframe_insert(data_path="location", frame=n_frames)
     elif motion == "low_angle_tower":
         cam.location = (target_x - 0.55, -5.35, 1.20)
         cam.keyframe_insert(data_path="location", frame=1)
@@ -1382,6 +1588,13 @@ def render_single_shot(shot, frames_root, fmt, jpeg_quality):
         build_hunter_hero(location=(-2.10, 1.55, 0.0), yaw_deg=18.0, n_frames=n_frames, mode="idle", suit=suit)
     elif preset == "stairs_walk":
         build_hunter_hero(location=(-1.75, -0.35, 0.45), yaw_deg=10.0, n_frames=n_frames, mode="stairs", suit=suit)
+    elif preset == "brocky_arise":
+        build_hunter_hero(location=(-2.55, 1.05, 0.0), yaw_deg=24.0, n_frames=n_frames, mode="suho_duel", suit=suit)
+        build_beru_companion(location=(-3.05, 1.25, 2.15), n_frames=n_frames)
+        build_shadow_brocky(location=(-1.25, 2.95, 0.0), n_frames=n_frames)
+    elif preset == "crimson_rift":
+        build_hunter_hero(location=(-2.55, 0.95, 0.0), yaw_deg=24.0, n_frames=n_frames, mode="suho_duel", suit=suit)
+        build_crimson_demoness(location=(-1.05, 2.45, 0.0), n_frames=n_frames)
     elif preset == "kasaka_boss":
         build_hunter_hero(location=(-2.35, 0.65, 0.0), yaw_deg=26.0, n_frames=n_frames, mode="broken_sword", suit=suit)
         build_kasaka_serpent(location=(-1.25, 3.95, 0.0), n_frames=n_frames)
@@ -1394,7 +1607,7 @@ def render_single_shot(shot, frames_root, fmt, jpeg_quality):
 
     if shot.get("hud_title"):
         hud_x = -1.75 if layout == "split_action" else 0.0
-        hud_z = 3.72 if layout != "split_action" else 3.48
+        hud_z = 2.95 if shot.get("camera_motion") == "tactical_overhead" else (3.72 if layout != "split_action" else 3.48)
         add_3d_hud_text(shot["hud_title"], pal, location=(hud_x, 2.1, hud_z), scale=0.165)
 
     setup_animated_camera(scene, shot.get("camera_motion", "dolly_in"), layout, n_frames, extra)

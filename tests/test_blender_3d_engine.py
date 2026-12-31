@@ -210,5 +210,61 @@ class TestRagnarokCh16ScenePlan(unittest.TestCase):
             self.assertTrue(all(ord(ch) < 0x1F000 for ch in s["text_sub"]), f"Emoji in ASS text_sub: {s['text_sub']}")
 
 
+    def test_ch17_blender_presets_in_manifest(self):
+        shot1 = BlenderShotSpec(
+            shot_id="ch17_brocky",
+            duration_sec=3.0,
+            environment="demon_factory",
+            mood="beast_silver",
+            camera_motion="tactical_overhead",
+            action_preset="brocky_arise",
+            extra={"suit": "beast"},
+        )
+        shot2 = BlenderShotSpec(
+            shot_id="ch17_rift",
+            duration_sec=3.0,
+            environment="crimson_gate",
+            mood="crimson_danger",
+            camera_motion="hero_sweep",
+            action_preset="crimson_rift",
+            extra={"suit": "beast"},
+        )
+        with tempfile.TemporaryDirectory() as td:
+            payload = build_manifest_payload([shot1, shot2], Path(td) / "frames")
+            self.assertEqual(len(payload["shots"]), 2)
+            self.assertEqual(payload["shots"][0]["camera_motion"], "tactical_overhead")
+            self.assertEqual(payload["shots"][0]["action_preset"], "brocky_arise")
+            self.assertEqual(payload["shots"][1]["environment"], "crimson_gate")
+            self.assertEqual(payload["shots"][1]["action_preset"], "crimson_rift")
+
+
+class TestRagnarokCh17ScenePlan(unittest.TestCase):
+    def test_ragnarok_ch17_scene_plan_integrity(self):
+        from scripts.produce_solo_leveling_ragnarok_ch17_3d import SCENES, build_chapters_from_timing
+
+        self.assertGreaterEqual(len(SCENES), 16)
+        ids = [s["shot_id"] for s in SCENES]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate shot_id in Ch17 SCENES")
+        speakers = {s["speaker"] for s in SCENES}
+        self.assertTrue({"narrator", "suho", "beru", "demon", "system"}.issubset(speakers))
+        envs = {s["environment"] for s in SCENES}
+        self.assertTrue({"demon_factory", "crimson_gate", "gold_quest", "system_hologram"}.issubset(envs))
+        motions = {s["camera_motion"] for s in SCENES}
+        self.assertIn("tactical_overhead", motions)
+        presets = {s["action_preset"] for s in SCENES}
+        self.assertTrue({"brocky_arise", "crimson_rift"}.issubset(presets))
+        for s in SCENES:
+            self.assertTrue(s["text_speak"].strip())
+            self.assertTrue(s["text_sub"].strip())
+            self.assertTrue(s["en_sub"].strip())
+            self.assertNotIn("—", s["text_speak"])
+            self.assertNotIn("...", s["text_speak"])
+            self.assertTrue(all(ord(ch) < 0x1F000 for ch in s["text_sub"]), f"Emoji in ASS text_sub: {s['text_sub']}")
+
+        chapters = build_chapters_from_timing([{"duration": 6.0} for _ in SCENES])
+        self.assertEqual(len(chapters), len(SCENES))
+        self.assertEqual(chapters[0]["start_sec"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
